@@ -6,6 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
+    "vercel-build": "node scripts/vercel-build.js",
     "dev": "nodemon server.js",
     "test": "jest --runInBand",
     "db:generate": "prisma generate",
