@@ -1,0 +1,605 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BookStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ContentFormat {
+  EPUB
+  PDF
+}
+
+enum AssetKind {
+  COVER
+  BOOK_CONTENT
+  AUDIO
+}
+
+enum AssetStatus {
+  PENDING
+  READY
+  REJECTED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  EXPIRED
+  PENDING
+}
+
+enum DifficultyLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum StudyMode {
+  READING
+  LISTENING
+}
+
+model Role {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(80)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users     User[]
+}
+
+model User {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  email                 String                 @unique @db.VarChar(320)
+  passwordHash          String                 @db.VarChar(255)
+  name                  String                 @db.VarChar(120)
+  avatarUrl             String?
+  roleId                String                 @db.Uuid
+  emailVerifiedAt       DateTime?
+  isActive              Boolean                @default(true)
+  preferredLanguage     String                 @default("uz") @db.VarChar(8)
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  role                  Role                   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  refreshTokens         RefreshToken[]
+  verificationTokens    EmailVerificationToken[]
+  passwordResetTokens   PasswordResetToken[]
+  assets                MediaAsset[]
+  reviewedAssets        MediaAsset[]            @relation("AssetReviewedBy")
+  subscriptions         Subscription[]
+  userVocabulary        UserVocabulary[]
+  bookmarks             Bookmark[]
+  highlights            Highlight[]
+  notes                 Note[]
+  readingProgress       ReadingProgress[]
+  listeningProgress     ListeningProgress[]
+  favorites             Favorite[]
+  readingHistory        ReadingHistory[]
+  reviews               Review[]
+  readingGoals          ReadingGoal[]
+  studySessions         StudySession[]
+  notifications         Notification[]
+  createdBooks          Book[]                 @relation("BookCreatedBy")
+
+  @@index([roleId])
+  @@index([isActive, createdAt])
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.VarChar(64)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?   @db.Uuid
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Author {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String       @db.VarChar(160)
+  slug        String       @unique @db.VarChar(180)
+  bio         String?
+  imageUrl    String?
+  language    String?      @db.VarChar(8)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  books       BookAuthor[]
+
+  @@index([name])
+}
+
+model Category {
+  id        String         @id @default(uuid()) @db.Uuid
+  name      String         @db.VarChar(100)
+  slug      String         @unique @db.VarChar(120)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  books     BookCategory[]
+}
+
+model Book {
+  id             String          @id @default(uuid()) @db.Uuid
+  title          String          @db.VarChar(300)
+  subtitle       String?         @db.VarChar(300)
+  slug           String          @unique @db.VarChar(320)
+  description    String?
+  language       String          @db.VarChar(8)
+  isPremium      Boolean         @default(false)
+  status         BookStatus      @default(DRAFT)
+  publishedAt    DateTime?
+  coverAssetId   String?         @unique @db.Uuid
+  contentAssetId String?         @unique @db.Uuid
+  createdById    String          @db.Uuid
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  coverAsset     MediaAsset?     @relation("BookCover", fields: [coverAssetId], references: [id], onDelete: SetNull)
+  contentAsset   MediaAsset?     @relation("BookContentAsset", fields: [contentAssetId], references: [id], onDelete: SetNull)
+  createdBy      User            @relation("BookCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  authors        BookAuthor[]
+  categories     BookCategory[]
+  chapters       Chapter[]
+  content        BookContent[]
+  audioFiles     AudioFile[]
+  vocabulary     BookVocabulary[]
+  bookmarks      Bookmark[]
+  highlights     Highlight[]
+  notes          Note[]
+  readingProgress ReadingProgress[]
+  listeningProgress ListeningProgress[]
+  favorites      Favorite[]
+  readingHistory ReadingHistory[]
+  reviews        Review[]
+  studySessions StudySession[]
+  syncPoints     AudioTextSync[]
+
+  @@index([status, publishedAt])
+  @@index([language, status])
+  @@index([isPremium, status])
+  @@index([createdAt])
+}
+
+model BookAuthor {
+  bookId   String   @db.Uuid
+  authorId String   @db.Uuid
+  position Int      @default(0)
+  book     Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  author   Author   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@id([bookId, authorId])
+  @@index([authorId, position])
+}
+
+model BookCategory {
+  bookId     String   @db.Uuid
+  categoryId String   @db.Uuid
+  book       Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([bookId, categoryId])
+  @@index([categoryId, bookId])
+}
+
+model Chapter {
+  id        String            @id @default(uuid()) @db.Uuid
+  bookId    String            @db.Uuid
+  title     String            @db.VarChar(300)
+  position  Int
+  contentId String?           @unique @db.Uuid
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  book      Book              @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  content   BookContent?      @relation(fields: [contentId], references: [id], onDelete: SetNull)
+  vocabulary BookVocabulary[]
+  bookmarks Bookmark[]
+  highlights Highlight[]
+  notes     Note[]
+  readingProgress ReadingProgress[]
+  syncPoints AudioTextSync[]
+
+  @@unique([bookId, position])
+  @@index([bookId, id])
+}
+
+model BookContent {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookId     String   @db.Uuid
+  text       String
+  checksum   String   @db.VarChar(64)
+  version    Int      @default(1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  book       Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter    Chapter?
+
+  @@index([bookId, version])
+}
+
+model MediaAsset {
+  id          String      @id @default(uuid()) @db.Uuid
+  ownerId     String      @db.Uuid
+  objectKey   String      @unique @db.VarChar(512)
+  kind        AssetKind
+  mimeType    String      @db.VarChar(120)
+  fileName    String      @db.VarChar(255)
+  sizeBytes   BigInt
+  status      AssetStatus @default(PENDING)
+  checksum    String?     @db.VarChar(64)
+  verifiedAt  DateTime?
+  reviewedById String?    @db.Uuid
+  reviewedAt  DateTime?
+  reviewNote  String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  owner       User        @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  reviewedBy  User?       @relation("AssetReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  bookCover   Book?       @relation("BookCover")
+  bookContent Book?       @relation("BookContentAsset")
+  audioFile   AudioFile?
+
+  @@index([ownerId, createdAt])
+  @@index([kind, status])
+}
+
+model AudioFile {
+  id          String         @id @default(uuid()) @db.Uuid
+  bookId      String         @db.Uuid
+  assetId     String         @unique @db.Uuid
+  language    String         @db.VarChar(8)
+  durationSec Int?
+  bitrate     Int?
+  codec       String?        @db.VarChar(40)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  book        Book           @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  asset       MediaAsset     @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  chapters    AudioChapter[]
+  listeningProgress ListeningProgress[]
+
+  @@index([bookId, language])
+}
+
+model AudioChapter {
+  id          String         @id @default(uuid()) @db.Uuid
+  audioFileId String         @db.Uuid
+  title       String         @db.VarChar(300)
+  position    Int
+  startSec    Int
+  endSec      Int
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  audioFile   AudioFile      @relation(fields: [audioFileId], references: [id], onDelete: Cascade)
+  syncPoints  AudioTextSync[]
+  listeningProgress ListeningProgress[]
+
+  @@unique([audioFileId, position])
+  @@index([audioFileId, startSec, endSec])
+}
+
+model VocabularyWord {
+  id            String                    @id @default(uuid()) @db.Uuid
+  word          String                    @db.VarChar(180)
+  language      String                    @db.VarChar(8)
+  partOfSpeech  String?                   @db.VarChar(40)
+  difficulty    DifficultyLevel?
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+  localizations VocabularyLocalization[]
+  bookMappings  BookVocabulary[]
+  savedBy       UserVocabulary[]
+
+  @@unique([word, language])
+  @@index([language, word])
+}
+
+model VocabularyLocalization {
+  id             String         @id @default(uuid()) @db.Uuid
+  vocabularyId   String         @db.Uuid
+  interfaceLanguage String     @db.VarChar(8)
+  translation    String?
+  definition     String?
+  example        String?
+  pronunciation  String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  vocabulary     VocabularyWord @relation(fields: [vocabularyId], references: [id], onDelete: Cascade)
+
+  @@unique([vocabularyId, interfaceLanguage])
+  @@index([interfaceLanguage])
+}
+
+model BookVocabulary {
+  id             String          @id @default(uuid()) @db.Uuid
+  bookId         String          @db.Uuid
+  chapterId      String?         @db.Uuid
+  vocabularyId   String          @db.Uuid
+  startOffset    Int
+  endOffset      Int
+  originalText   String          @db.VarChar(180)
+  contentVersion Int             @default(1)
+  createdAt      DateTime        @default(now())
+  book           Book            @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter        Chapter?        @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  vocabulary     VocabularyWord  @relation(fields: [vocabularyId], references: [id], onDelete: Cascade)
+
+  @@unique([bookId, chapterId, startOffset, endOffset])
+  @@index([bookId, chapterId, startOffset, endOffset])
+  @@index([vocabularyId])
+}
+
+model UserVocabulary {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @db.Uuid
+  vocabularyId String         @db.Uuid
+  createdAt    DateTime       @default(now())
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabulary   VocabularyWord @relation(fields: [vocabularyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, vocabularyId])
+  @@index([userId, createdAt])
+}
+
+model Bookmark {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  bookId    String   @db.Uuid
+  chapterId String?  @db.Uuid
+  position  String   @db.VarChar(512)
+  label     String?  @db.VarChar(160)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter   Chapter? @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, bookId, position])
+  @@index([userId, bookId, createdAt])
+}
+
+model Highlight {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  bookId      String   @db.Uuid
+  chapterId   String?  @db.Uuid
+  startOffset Int
+  endOffset   Int
+  selectedText String
+  color       String   @default("gold") @db.VarChar(24)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book        Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter     Chapter? @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  notes       Note[]
+
+  @@index([userId, bookId, chapterId, startOffset])
+}
+
+model Note {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  bookId      String    @db.Uuid
+  chapterId   String?   @db.Uuid
+  highlightId String?   @db.Uuid
+  position    String?   @db.VarChar(512)
+  body        String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book        Book      @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter     Chapter?  @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  highlight   Highlight? @relation(fields: [highlightId], references: [id], onDelete: SetNull)
+
+  @@index([userId, bookId, updatedAt])
+}
+
+model ReadingProgress {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @db.Uuid
+  bookId            String   @db.Uuid
+  chapterId         String?  @db.Uuid
+  position          String   @db.VarChar(512)
+  page              Int?
+  percentage        Float    @default(0)
+  lastOpenedAt      DateTime @default(now())
+  lastWriteAt       DateTime @default(now())
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book              Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter           Chapter? @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, bookId])
+  @@index([userId, lastOpenedAt])
+  @@index([bookId])
+}
+
+model ListeningProgress {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  bookId       String   @db.Uuid
+  audioFileId  String?  @db.Uuid
+  chapterId    String?  @db.Uuid
+  positionSec  Int      @default(0)
+  durationSec  Int?
+  lastOpenedAt DateTime @default(now())
+  lastWriteAt  DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book         Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  audioFile    AudioFile? @relation(fields: [audioFileId], references: [id], onDelete: SetNull)
+  audioChapter AudioChapter? @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, bookId])
+  @@index([userId, lastOpenedAt])
+}
+
+model AudioTextSync {
+  id              String       @id @default(uuid()) @db.Uuid
+  bookId          String       @db.Uuid
+  chapterId       String       @db.Uuid
+  audioChapterId  String       @db.Uuid
+  sentenceId      String       @db.VarChar(160)
+  textStartOffset Int
+  textEndOffset   Int
+  audioStartMs    Int
+  audioEndMs      Int
+  createdAt       DateTime     @default(now())
+  book            Book         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  chapter         Chapter      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  audioChapter    AudioChapter @relation(fields: [audioChapterId], references: [id], onDelete: Cascade)
+
+  @@unique([audioChapterId, sentenceId])
+  @@index([bookId, chapterId, textStartOffset])
+  @@index([audioChapterId, audioStartMs])
+}
+
+model Favorite {
+  userId    String   @db.Uuid
+  bookId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@id([userId, bookId])
+  @@index([userId, createdAt])
+}
+
+model ReadingHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  bookId      String   @db.Uuid
+  firstReadAt DateTime @default(now())
+  lastReadAt  DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book        Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+  @@index([userId, lastReadAt])
+}
+
+model Review {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  bookId    String   @db.Uuid
+  rating    Int
+  body      String?  @db.VarChar(4000)
+  isVisible Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+  @@index([bookId, createdAt])
+}
+
+model ReadingGoal {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  targetMins  Int
+  periodStart DateTime @db.Date
+  periodEnd   DateTime @db.Date
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, periodStart])
+  @@index([userId, periodEnd])
+}
+
+model StudySession {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @db.Uuid
+  bookId          String    @db.Uuid
+  mode            StudyMode
+  clientEventId   String    @db.Uuid
+  durationSeconds Int
+  startedAt       DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book            Book      @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientEventId])
+  @@index([userId, mode, startedAt])
+  @@index([bookId, mode, startedAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  type      String    @db.VarChar(64)
+  title     String    @db.VarChar(200)
+  body      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+model MembershipPlan {
+  id               String         @id @default(uuid()) @db.Uuid
+  code             String         @unique @db.VarChar(32)
+  name             String         @db.VarChar(80)
+  priceMinor       Int?
+  currency         String         @default("UZS") @db.VarChar(3)
+  billingPeriod    String?        @db.VarChar(20)
+  entitlements     Json
+  isActive         Boolean        @default(true)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  subscriptions    Subscription[]
+}
+
+model Subscription {
+  id              String             @id @default(uuid()) @db.Uuid
+  userId          String             @db.Uuid
+  planId          String             @db.Uuid
+  status          SubscriptionStatus @default(ACTIVE)
+  startedAt       DateTime           @default(now())
+  expiresAt       DateTime?
+  canceledAt      DateTime?
+  externalRef     String?            @unique @db.VarChar(200)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan            MembershipPlan     @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status, expiresAt])
+  @@index([planId, status])
+}

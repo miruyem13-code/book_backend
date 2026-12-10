@@ -1,0 +1,44 @@
+# Local development infrastructure only. Credentials here are throwaway values for localhost.
+# Usage (from backend/):  docker compose -f docker-compose.dev.yml up -d
+# Then create the media bucket once:  npm run storage:init
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kitobxona
+      POSTGRES_PASSWORD: kitobxona-dev
+      POSTGRES_DB: kitobxona
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kitobxona -d kitobxona"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: chainguard/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: kitobxona
+      MINIO_ROOT_PASSWORD: kitobxona-dev-secret
+      # Lets the browser (Vite on :5173) fetch EPUB/PDF/audio through presigned URLs.
+      MINIO_API_CORS_ALLOW_ORIGIN: "http://localhost:5173"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio:/data
+
+  # Local mail catcher: SMTP on localhost:1025, inbox UI at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  pgdata:
+  minio:
