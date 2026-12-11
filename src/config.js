@@ -24,6 +24,10 @@ const configSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASSWORD: z.string().optional(),
   SMTP_FROM: z.string().email().optional(),
+  // HTTPS email API (works where outbound SMTP ports are blocked, e.g. Render free tier).
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_SENDER_EMAIL: z.string().email().optional(),
+  BREVO_SENDER_NAME: z.string().default('Kitobxona'),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   // Development only: new accounts are verified at signup without an email. Ignored in production.
   AUTO_VERIFY_EMAILS: z.enum(['true', 'false']).default('false'),
@@ -43,7 +47,8 @@ function getConfig() {
     ...env,
     corsOrigins: env.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean),
     isProduction: env.NODE_ENV === 'production',
-    isEmailConfigured: Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD && env.SMTP_FROM),
+    isBrevoConfigured: Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL),
+    isEmailConfigured: Boolean((env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL) || (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD && env.SMTP_FROM)),
     isStorageConfigured: Boolean(env.S3_BUCKET && env.S3_REGION && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY),
     isAutoVerifyEmails: env.NODE_ENV !== 'production' && env.AUTO_VERIFY_EMAILS === 'true',
   })
