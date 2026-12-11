@@ -41,8 +41,8 @@ function createApp() {
   const app = express()
 
   app.disable('x-powered-by')
-  // Behind Vercel's proxy the client address arrives in X-Forwarded-For.
-  if (process.env.VERCEL) app.set('trust proxy', 1)
+  // Behind Vercel's or Render's proxy the client address arrives in X-Forwarded-For.
+  if (process.env.VERCEL || process.env.RENDER) app.set('trust proxy', 1)
   app.use((req, res, next) => {
     const requestId = req.get('x-request-id')
     req.id = requestId && /^[a-zA-Z0-9._-]{1,100}$/u.test(requestId) ? requestId : crypto.randomUUID()
