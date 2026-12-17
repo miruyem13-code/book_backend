@@ -95,7 +95,7 @@ router.get('/reading', validate({ query: paginationQuery }), async (req, res) =>
 router.put('/listening/:bookId', validate({ params: z.object({ bookId: uuid }), body: listeningProgressSchema }), async (req, res) => {
   const { bookId } = req.validated.params
   const progress = req.validated.body
-  const book = await findAccessibleBook(bookId, req.auth.id)
+  await findAccessibleBook(bookId, req.auth.id)
   if (progress.audioFileId) {
     const audio = await prisma.audioFile.findFirst({ where: { id: progress.audioFileId, bookId, asset: { status: 'READY' } }, select: { id: true, durationSec: true } })
     if (!audio) throw new AppError(400, 'INVALID_AUDIO_FILE', 'The audio file does not belong to this book')

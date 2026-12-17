@@ -18,7 +18,6 @@ const listQuery = paginationQuery.extend({
   format: z.enum(['ebook', 'audio']).optional(),
 })
 const idParams = z.object({ id: z.string().trim().min(1).max(320) })
-const idUuidParams = z.object({ id: z.string().uuid() })
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
