@@ -1,5 +1,7 @@
 # Kitobxona API
 
+[![CI](https://github.com/miruyem13-code/book_backend/actions/workflows/ci.yml/badge.svg?branch=ci-dars)](https://github.com/miruyem13-code/book_backend/actions/workflows/ci.yml?query=branch%3Aci-dars)
+
 Versioned REST API for the separately deployed Kitobxona React client. The service uses Express 5, PostgreSQL, Prisma, Zod, JWT access tokens, rotating opaque refresh tokens, and private S3-compatible media storage.
 
 ## Requirements
