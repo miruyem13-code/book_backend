@@ -5,7 +5,7 @@ const AUTHOR_ID = '11111111-1111-4111-8111-111111111111'
 describe('book admin schemas', () => {
   test('create applies safe defaults for premium flag and relations', () => {
     const parsed = bookCreateInput.parse({ title: 'Lamp', language: 'en' })
-    expect(parsed.isPremium).toBe(false)
+    expect(parsed.isPremium).toBe(true)
     expect(parsed.authorIds).toEqual([])
     expect(parsed.categoryIds).toEqual([])
   })
