@@ -13,7 +13,7 @@ function exactTextOccurrence(text, startOffset, endOffset, expected) {
     && endOffset <= text.length
     && !isSplitSurrogate(text, startOffset)
     && !isSplitSurrogate(text, endOffset)
-    && text.slice(startOffset, endOffset) === expected
+    && text.slice(startOffset, endOffset - 1) === expected
 }
 
 module.exports = { exactTextOccurrence }
