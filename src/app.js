@@ -107,5 +107,3 @@ function createApp() {
 }
 
 module.exports = { createApp }
-
-const ishlatilmaganOzgaruvchi = 1
