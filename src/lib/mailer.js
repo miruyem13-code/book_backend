@@ -23,10 +23,15 @@ async function sendViaBrevo(config, { to, subject, text, html }) {
   }
 }
 
-async function sendMail({ to, subject, text, html }) {
+// `redirect: false` is for security codes: they must reach the account owner, never a test inbox.
+async function sendMail({ to, subject, text, html, redirect = true }) {
   const config = getConfig()
   if (!config.isEmailConfigured) {
     throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Email delivery is not configured')
+  }
+  if (redirect && config.MAIL_REDIRECT_TO) {
+    subject = `[${to}] ${subject}`
+    to = config.MAIL_REDIRECT_TO
   }
   if (config.isBrevoConfigured) return sendViaBrevo(config, { to, subject, text, html })
   const transport = nodemailer.createTransport({

@@ -8,6 +8,37 @@ const {
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner')
 const { getConfig } = require('../config')
 const { AppError } = require('./errors')
+const fs = require('node:fs')
+const path = require('node:path')
+const crypto = require('node:crypto')
+
+// ---- Local disk driver (development) --------------------------------------------------------
+// Same contract as the S3 functions below, so routes do not care which one is active. Uploads and
+// downloads go through short-lived HMAC-signed URLs served by routes/storage-local.js.
+const LOCAL_ROOT = path.resolve(__dirname, '..', '..', 'storage')
+const isLocal = () => getConfig().isLocalStorage
+
+function localPathFor(objectKey) {
+  const full = path.resolve(LOCAL_ROOT, objectKey)
+  if (!full.startsWith(LOCAL_ROOT + path.sep)) throw new AppError(400, 'INVALID_OBJECT_KEY', 'Invalid storage key')
+  return full
+}
+
+function signLocal(op, assetId, exp) {
+  return crypto.createHmac('sha256', getConfig().JWT_ACCESS_SECRET).update(`${op}:${assetId}:${exp}`).digest('hex')
+}
+
+function localUrl(op, assetId, expiresIn) {
+  const exp = Math.floor(Date.now() / 1000) + expiresIn
+  return `/api/v1/storage/${op}/${assetId}?exp=${exp}&sig=${signLocal(op, assetId, exp)}`
+}
+
+function verifyLocalSignature(op, assetId, exp, sig) {
+  const expected = Buffer.from(signLocal(op, assetId, Number(exp)), 'hex')
+  const actual = Buffer.from(String(sig || ''), 'hex')
+  return Number(exp) > Date.now() / 1000 && actual.length === expected.length && crypto.timingSafeEqual(expected, actual)
+}
+
 
 let client
 
@@ -28,6 +59,7 @@ function getStorage() {
 }
 
 async function createUploadUrl(asset, expiresIn = 300) {
+  if (isLocal()) return { uploadUrl: localUrl('upload', asset.id, expiresIn), expiresIn }
   const storage = getStorage()
   const command = new PutObjectCommand({
     Bucket: storage.bucket,
@@ -41,6 +73,7 @@ async function createUploadUrl(asset, expiresIn = 300) {
 }
 
 async function createDownloadUrl(asset, expiresIn = 300) {
+  if (isLocal()) return localUrl('file', asset.id, expiresIn)
   const storage = getStorage()
   const url = await getSignedUrl(storage.client, new GetObjectCommand({
     Bucket: storage.bucket,
@@ -52,6 +85,16 @@ async function createDownloadUrl(asset, expiresIn = 300) {
 }
 
 async function inspectObject(asset) {
+  if (isLocal()) {
+    const file = localPathFor(asset.objectKey)
+    const stat = await fs.promises.stat(file).catch(() => { const error = new Error('missing'); error.name = 'NotFound'; throw error })
+    const handle = await fs.promises.open(file, 'r')
+    try {
+      const prefix = Buffer.alloc(16)
+      const { bytesRead } = await handle.read(prefix, 0, 16, 0)
+      return { size: stat.size, mimeType: asset.mimeType, prefix: prefix.subarray(0, bytesRead) }
+    } finally { await handle.close() }
+  }
   const storage = getStorage()
   const head = await storage.client.send(new HeadObjectCommand({ Bucket: storage.bucket, Key: asset.objectKey }))
   const range = await storage.client.send(new GetObjectCommand({
@@ -66,16 +109,23 @@ async function inspectObject(asset) {
 }
 
 async function removeObject(objectKey) {
+  if (isLocal()) { await fs.promises.rm(localPathFor(objectKey), { force: true }); return }
   const storage = getStorage()
   await storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: objectKey }))
 }
 
 async function getAudioMetadata(asset) {
-  const storage = getStorage()
-  const object = await storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, Key: asset.objectKey }))
-  if (!object.Body) throw new AppError(422, 'AUDIO_METADATA_UNAVAILABLE', 'Audio metadata could not be read')
-  const { parseStream } = await import('music-metadata')
-  const metadata = await parseStream(object.Body, { mimeType: asset.mimeType, size: Number(asset.sizeBytes) })
+  let metadata
+  if (isLocal()) {
+    const { parseFile } = await import('music-metadata')
+    metadata = await parseFile(localPathFor(asset.objectKey))
+  } else {
+    const storage = getStorage()
+    const object = await storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, Key: asset.objectKey }))
+    if (!object.Body) throw new AppError(422, 'AUDIO_METADATA_UNAVAILABLE', 'Audio metadata could not be read')
+    const { parseStream } = await import('music-metadata')
+    metadata = await parseStream(object.Body, { mimeType: asset.mimeType, size: Number(asset.sizeBytes) })
+  }
   const durationSec = Math.ceil(metadata.format.duration || 0)
   if (!Number.isSafeInteger(durationSec) || durationSec < 1) {
     throw new AppError(422, 'AUDIO_DURATION_UNAVAILABLE', 'The audio duration could not be verified')
@@ -87,4 +137,4 @@ async function getAudioMetadata(asset) {
   }
 }
 
-module.exports = { getStorage, createUploadUrl, createDownloadUrl, inspectObject, removeObject, getAudioMetadata }
+module.exports = { localPathFor, verifyLocalSignature, getStorage, createUploadUrl, createDownloadUrl, inspectObject, removeObject, getAudioMetadata }

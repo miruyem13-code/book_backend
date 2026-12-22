@@ -3,6 +3,7 @@ const { z } = require('zod')
 const { prisma } = require('../db')
 const { validate } = require('../middleware/validate')
 const { authenticate } = require('../middleware/auth')
+const { AppError } = require('../lib/errors')
 const { paginationArgs, paginationQuery, pageResult } = require('../lib/pagination')
 
 const router = Router()
@@ -23,7 +24,11 @@ router.patch('/me', validate({
   body: z.object({
     name: z.string().trim().min(1).max(120).optional(),
     preferredLanguage: z.enum(['uz', 'en', 'ru']).optional(),
-    avatarUrl: z.string().url().max(2048).nullable().optional(),
+    // An https link, or a small picture the browser has already resized.
+    avatarUrl: z.union([
+      z.string().url().startsWith('https://').max(2048),
+      z.string().max(200_000).regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/u),
+    ]).nullable().optional(),
   }).refine((value) => Object.keys(value).length > 0, 'At least one field is required'),
 }), async (req, res) => {
   const user = await prisma.user.update({
@@ -116,6 +121,92 @@ router.get('/me/history', validate({ query: paginationQuery }), async (req, res)
     ...history,
     book: { ...book, coverUrl: book.coverAsset?.status === 'READY' ? `/api/v1/books/${book.id}/cover` : null, coverAsset: undefined },
   })), total, query))
+})
+
+const gutenbergParams = z.object({ gutenbergId: z.coerce.number().int().min(1).max(9999999) })
+
+router.get('/me/free-history', validate({ query: paginationQuery }), async (req, res) => {
+  const query = req.validated.query
+  const where = { userId: req.auth.id }
+  const [items, total] = await Promise.all([
+    prisma.freeReadingHistory.findMany({ where, ...paginationArgs(query), orderBy: { lastReadAt: 'desc' } }),
+    prisma.freeReadingHistory.count({ where }),
+  ])
+  return res.json(pageResult(items, total, query))
+})
+
+router.get('/me/free-history/:gutenbergId', validate({ params: gutenbergParams }), async (req, res) => {
+  const entry = await prisma.freeReadingHistory.findUnique({
+    where: { userId_gutenbergId: { userId: req.auth.id, gutenbergId: req.validated.params.gutenbergId } },
+  })
+  return res.json({ data: entry })
+})
+
+router.put('/me/free-history/:gutenbergId', validate({
+  params: gutenbergParams,
+  body: z.object({
+    title: z.string().trim().min(1).max(300),
+    author: z.string().trim().max(200).default(''),
+    page: z.number().int().min(1).max(100000),
+    totalPages: z.number().int().min(1).max(100000),
+  }),
+}), async (req, res) => {
+  const { gutenbergId } = req.validated.params
+  const data = { ...req.validated.body, lastReadAt: new Date() }
+  const entry = await prisma.freeReadingHistory.upsert({
+    where: { userId_gutenbergId: { userId: req.auth.id, gutenbergId } },
+    create: { ...data, userId: req.auth.id, gutenbergId },
+    update: data,
+  })
+  return res.json({ data: entry })
+})
+
+const wordParams = z.object({ id: z.string().uuid() })
+
+router.get('/me/words', validate({ query: paginationQuery }), async (req, res) => {
+  const query = req.validated.query
+  const where = { userId: req.auth.id }
+  const [items, total] = await Promise.all([
+    prisma.savedWord.findMany({ where, ...paginationArgs(query), orderBy: { createdAt: 'desc' } }),
+    prisma.savedWord.count({ where }),
+  ])
+  return res.json(pageResult(items, total, query))
+})
+
+router.post('/me/words', validate({
+  body: z.object({
+    word: z.string().trim().toLowerCase().min(1).max(60),
+    language: z.string().regex(/^[a-z]{2}$/u),
+    context: z.string().trim().max(500).optional(),
+    gutenbergId: z.number().int().min(1).max(9999999).optional(),
+    bookTitle: z.string().trim().max(300).optional(),
+  }),
+}), async (req, res) => {
+  const { word, language } = req.validated.body
+  // Saving a word twice keeps the first entry and its translation.
+  const saved = await prisma.savedWord.upsert({
+    where: { userId_language_word: { userId: req.auth.id, language, word } },
+    create: { ...req.validated.body, userId: req.auth.id },
+    update: {},
+  })
+  return res.status(201).json({ data: saved })
+})
+
+router.patch('/me/words/:id', validate({
+  params: wordParams,
+  body: z.object({ translation: z.string().trim().max(200) }),
+}), async (req, res) => {
+  const updated = await prisma.savedWord.updateMany({
+    where: { id: req.validated.params.id, userId: req.auth.id },
+    data: { translation: req.validated.body.translation || null },
+  })
+  if (updated.count === 0) throw new AppError(404, 'WORD_NOT_FOUND', 'Saved word not found')
+  return res.json({ data: { updated: true } })
+})
+
+router.delete('/me/words/:id', validate({ params: wordParams }), async (req, res) => {
+  await prisma.savedWord.deleteMany({ where: { id: req.validated.params.id, userId: req.auth.id } })
+  return res.status(204).end()
 })
 
 router.get('/me/goals', async (req, res) => {

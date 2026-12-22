@@ -60,15 +60,19 @@ async function assertPublishable(book) {
 }
 
 router.get('/overview', async (req, res) => {
-  const [users, books, published, pendingAssets, subscriptions, reviews] = await Promise.all([
+  const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const [users, books, published, pendingAssets, subscriptions, reviews, newUsers, drafts, blocked] = await Promise.all([
     prisma.user.count(),
     prisma.book.count(),
     prisma.book.count({ where: { status: 'PUBLISHED' } }),
     prisma.mediaAsset.count({ where: { status: 'PENDING' } }),
     prisma.subscription.count({ where: { status: 'ACTIVE' } }),
     prisma.review.count({ where: { isVisible: false } }),
+    prisma.user.count({ where: { createdAt: { gte: weekAgo } } }),
+    prisma.book.count({ where: { status: 'DRAFT' } }),
+    prisma.user.count({ where: { isActive: false } }),
   ])
-  return res.json({ data: { users, books, publishedBooks: published, pendingAssetReviews: pendingAssets, activeSubscriptions: subscriptions, pendingReviewModeration: reviews } })
+  return res.json({ data: { users, books, publishedBooks: published, pendingAssetReviews: pendingAssets, activeSubscriptions: subscriptions, pendingReviewModeration: reviews, newUsers7d: newUsers, draftBooks: drafts, blockedUsers: blocked } })
 })
 
 router.get('/books', validate({
@@ -249,6 +253,25 @@ router.get('/assets', validate({
   const [items, total] = await Promise.all([
     prisma.mediaAsset.findMany({ where, ...paginationArgs(query), orderBy: { createdAt: 'desc' }, select: { id: true, ownerId: true, objectKey: true, kind: true, mimeType: true, fileName: true, sizeBytes: true, status: true, verifiedAt: true, reviewedAt: true, reviewNote: true, createdAt: true } }),
     prisma.mediaAsset.count({ where }),
+  ])
+  return res.json(pageResult(items, total, query))
+})
+
+router.get('/authors', validate({ query: paginationQuery.extend({ search: z.string().trim().max(120).optional() }) }), async (req, res) => {
+  const query = req.validated.query
+  const where = query.search ? { name: { contains: query.search, mode: 'insensitive' } } : {}
+  const [items, total] = await Promise.all([
+    prisma.author.findMany({ where, ...paginationArgs(query), orderBy: { name: 'asc' } }),
+    prisma.author.count({ where }),
+  ])
+  return res.json(pageResult(items, total, query))
+})
+
+router.get('/categories', validate({ query: paginationQuery }), async (req, res) => {
+  const query = req.validated.query
+  const [items, total] = await Promise.all([
+    prisma.category.findMany({ ...paginationArgs(query), orderBy: { name: 'asc' } }),
+    prisma.category.count(),
   ])
   return res.json(pageResult(items, total, query))
 })
@@ -451,6 +474,57 @@ router.get('/users', validate({
     prisma.user.count({ where }),
   ])
   return res.json(pageResult(items.map((user) => ({ ...user, role: user.role.code, emailVerified: Boolean(user.emailVerifiedAt), emailVerifiedAt: undefined })), total, query))
+})
+
+// Adds an administrator by email. Only a super administrator may do this. The new admin picks their
+// own password through an emailed link (sent to THEIR address, never redirected) and then signs in
+// with the email code like every administrator.
+router.post('/users', requireRole('SUPERADMIN'), validate({
+  body: z.object({
+    email: z.string().trim().email().max(320).transform((value) => value.toLowerCase()),
+    name: z.string().trim().min(1).max(120),
+    role: z.enum(['ADMIN', 'SUPERADMIN']).default('ADMIN'),
+  }),
+}), async (req, res) => {
+  const { getConfig } = require('../config')
+  const bcrypt = require('bcryptjs')
+  const { sendMail } = require('../lib/mailer')
+  const config = getConfig()
+  if (!config.isEmailConfigured) throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Email delivery is required to add an administrator')
+  const { email, name, role: roleCode } = req.validated.body
+  const [role, freePlan] = await Promise.all([
+    prisma.role.findUnique({ where: { code: roleCode } }),
+    prisma.membershipPlan.findUnique({ where: { code: 'FREE' } }),
+  ])
+  if (!role) throw new AppError(503, 'SERVICE_NOT_INITIALIZED', 'Required role has not been seeded')
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } })
+  let userId
+  if (existing) {
+    userId = (await prisma.user.update({ where: { email }, data: { roleId: role.id, isActive: true, emailVerifiedAt: new Date() }, select: { id: true } })).id
+  } else {
+    const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 12)
+    const created = await prisma.user.create({ data: { email, name, passwordHash, roleId: role.id, emailVerifiedAt: new Date() }, select: { id: true } })
+    userId = created.id
+    if (freePlan) await prisma.subscription.create({ data: { userId, planId: freePlan.id, status: 'ACTIVE' } })
+  }
+  const rawToken = crypto.randomBytes(32).toString('base64url')
+  await prisma.passwordResetToken.create({
+    data: { userId, tokenHash: crypto.createHash('sha256').update(rawToken).digest('hex'), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+  })
+  const link = new URL('/reset-password', config.FRONTEND_URL)
+  link.searchParams.set('token', rawToken)
+  try {
+    await sendMail({
+      to: email,
+      redirect: false,
+      subject: 'Kitobxona: siz admin etib qo‘shildingiz',
+      text: `Sizni Kitobxona admin paneliga qo‘shishdi. Parol o‘rnating (havola 24 soat amal qiladi): ${link.toString()}\nKirishda emailingizga kod yuboriladi.`,
+      html: `<p>Sizni Kitobxona admin paneliga qo‘shishdi.</p><p><a href="${link.toString()}">Parol o‘rnatish</a> (havola 24 soat amal qiladi). Kirishda emailingizga tasdiqlash kodi yuboriladi.</p>`,
+    })
+  } catch {
+    throw new AppError(502, 'EMAIL_DELIVERY_FAILED', 'The administrator was added, but the invitation email could not be sent')
+  }
+  return res.status(201).json({ data: { id: userId, email, role: roleCode, invited: true } })
 })
 
 router.patch('/users/:id', validate({

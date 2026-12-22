@@ -18,6 +18,8 @@ const configSchema = z.object({
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
   S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
+  // Development only: keep files on local disk (backend/storage) instead of S3/MinIO. Ignored in production.
+  STORAGE_DRIVER: z.enum(['s3', 'local']).default('s3'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: z.enum(['true', 'false']).default('false'),
@@ -28,6 +30,9 @@ const configSchema = z.object({
   BREVO_API_KEY: z.string().optional(),
   BREVO_SENDER_EMAIL: z.string().email().optional(),
   BREVO_SENDER_NAME: z.string().default('Kitobxona'),
+  // Temporary: when set, every outgoing email is delivered to this address instead of the real
+  // recipient (original recipient is shown in the subject). Remove it to send to real users.
+  MAIL_REDIRECT_TO: z.string().email().optional(),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   // Development only: new accounts are verified at signup without an email. Ignored in production.
   AUTO_VERIFY_EMAILS: z.enum(['true', 'false']).default('false'),
@@ -49,7 +54,8 @@ function getConfig() {
     isProduction: env.NODE_ENV === 'production',
     isBrevoConfigured: Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL),
     isEmailConfigured: Boolean((env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL) || (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD && env.SMTP_FROM)),
-    isStorageConfigured: Boolean(env.S3_BUCKET && env.S3_REGION && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY),
+    isLocalStorage: env.NODE_ENV !== 'production' && env.STORAGE_DRIVER === 'local',
+    isStorageConfigured: (env.NODE_ENV !== 'production' && env.STORAGE_DRIVER === 'local') || Boolean(env.S3_BUCKET && env.S3_REGION && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY),
     isAutoVerifyEmails: env.NODE_ENV !== 'production' && env.AUTO_VERIFY_EMAILS === 'true',
   })
   return cached

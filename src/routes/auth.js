@@ -37,6 +37,7 @@ const registerSchema = z.object({
   preferredLanguage: z.enum(['uz', 'en', 'ru']).default('uz'),
 })
 const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) })
+const mfaVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/) })
 const tokenSchema = z.object({ token: z.string().min(32).max(512) })
 const resetSchema = tokenSchema.extend({ password: z.string().min(10).max(128) })
 
@@ -109,6 +110,56 @@ async function verificationEmail(user, rawToken) {
   })
 }
 
+// ---- Administrator second step: 6-digit code emailed to the admin's own address ----
+const ADMIN_ROLES = new Set(['ADMIN', 'SUPERADMIN'])
+const MFA_TTL_MS = 10 * 60 * 1000
+const MFA_MAX_ATTEMPTS = 5
+const MFA_RESEND_COOLDOWN_MS = 30 * 1000
+
+function hashMfaCode(challengeId, code) {
+  return crypto.createHmac('sha256', getConfig().JWT_ACCESS_SECRET).update(`${challengeId}:${code}`).digest('hex')
+}
+
+function maskEmail(email) {
+  const [local, domain] = email.split('@')
+  return `${local.slice(0, 2)}***@${domain}`
+}
+
+async function startAdminChallenge(user) {
+  if (!getConfig().isEmailConfigured) {
+    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Administrator sign-in requires email delivery, which is not configured')
+  }
+  const recent = await prisma.adminLoginChallenge.findFirst({
+    where: { userId: user.id, usedAt: null, createdAt: { gt: new Date(Date.now() - MFA_RESEND_COOLDOWN_MS) } },
+  })
+  if (recent) throw new AppError(429, 'MFA_COOLDOWN', 'A code was just sent. Wait a few seconds before requesting another')
+  const id = crypto.randomUUID()
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+  await prisma.$transaction([
+    prisma.adminLoginChallenge.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } }),
+    prisma.adminLoginChallenge.create({ data: { id, userId: user.id, codeHash: hashMfaCode(id, code), expiresAt: new Date(Date.now() + MFA_TTL_MS) } }),
+  ])
+  try {
+    await sendMail({
+      to: user.email,
+      redirect: false,
+      subject: `Kitobxona admin kirish kodi: ${code}`,
+      text: `Admin panelga kirish kodingiz: ${code}\nKod 10 daqiqa amal qiladi. Agar bu siz bo'lmasangiz, parolingizni almashtiring va bu xatga e'tibor bermang.`,
+      html: `<p>Admin panelga kirish kodingiz:</p><p style="font-size:28px;letter-spacing:6px"><strong>${code}</strong></p><p>Kod 10 daqiqa amal qiladi. Agar bu siz bo‘lmasangiz, parolingizni almashtiring va bu xatga e’tibor bermang.</p>`,
+    })
+  } catch (error) {
+    await prisma.adminLoginChallenge.update({ where: { id }, data: { usedAt: new Date() } })
+    throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'The sign-in code could not be sent. Try again shortly')
+  }
+  return id
+}
+
+async function openSession(res, user) {
+  const refresh = await storeRefreshToken(prisma, user.id)
+  setRefreshCookie(res, refresh.value)
+  return { accessToken: makeAccessToken(user), expiresIn: getConfig().JWT_ACCESS_TTL, user: publicUser(user) }
+}
+
 router.post('/register', authLimit, validate({ body: registerSchema }), async (req, res) => {
   const config = getConfig()
   if (!config.isEmailConfigured && !config.isAutoVerifyEmails) throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Email verification is not configured')
@@ -157,9 +208,37 @@ router.post('/login', authLimit, validate({ body: loginSchema }), async (req, re
   if (!user.isActive) throw new AppError(403, 'ACCOUNT_DISABLED', 'This account has been disabled')
   if (!user.emailVerifiedAt) throw new AppError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email address before signing in')
 
-  const refresh = await storeRefreshToken(prisma, user.id)
-  setRefreshCookie(res, refresh.value)
-  return res.json({ data: { accessToken: makeAccessToken(user), expiresIn: getConfig().JWT_ACCESS_TTL, user: publicUser(user) } })
+  if (ADMIN_ROLES.has(user.role.code)) {
+    const challengeId = await startAdminChallenge(user)
+    req.log?.info?.({ userId: user.id, event: 'admin_mfa_sent' }, 'Admin sign-in code sent')
+    return res.status(202).json({ data: { mfaRequired: true, challengeId, emailHint: maskEmail(user.email), expiresInSec: MFA_TTL_MS / 1000 } })
+  }
+  return res.json({ data: await openSession(res, user) })
+})
+
+router.post('/login/verify', authLimit, validate({ body: mfaVerifySchema }), async (req, res) => {
+  const { challengeId, code } = req.validated.body
+  const invalid = () => new AppError(401, 'INVALID_MFA_CODE', 'The code is incorrect or has expired')
+  const challenge = await prisma.adminLoginChallenge.findUnique({
+    where: { id: challengeId },
+    include: { user: { include: { role: { select: { code: true } } } } },
+  })
+  if (!challenge || challenge.usedAt || challenge.expiresAt <= new Date() || challenge.attempts >= MFA_MAX_ATTEMPTS) throw invalid()
+  const user = challenge.user
+  if (!user.isActive || !user.emailVerifiedAt || !ADMIN_ROLES.has(user.role.code)) throw invalid()
+
+  const expected = Buffer.from(challenge.codeHash, 'hex')
+  const actual = Buffer.from(hashMfaCode(challenge.id, code), 'hex')
+  if (!crypto.timingSafeEqual(expected, actual)) {
+    await prisma.adminLoginChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } })
+    req.log?.warn?.({ userId: user.id, event: 'admin_mfa_failed' }, 'Admin sign-in code rejected')
+    throw invalid()
+  }
+  // Single use: only one concurrent request can flip usedAt from null.
+  const claimed = await prisma.adminLoginChallenge.updateMany({ where: { id: challenge.id, usedAt: null }, data: { usedAt: new Date() } })
+  if (claimed.count !== 1) throw invalid()
+  req.log?.info?.({ userId: user.id, event: 'admin_mfa_ok' }, 'Admin signed in with email code')
+  return res.json({ data: await openSession(res, user) })
 })
 
 router.post('/refresh', refreshLimit, async (req, res) => {

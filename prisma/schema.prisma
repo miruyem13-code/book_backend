@@ -74,6 +74,7 @@ model User {
   refreshTokens         RefreshToken[]
   verificationTokens    EmailVerificationToken[]
   passwordResetTokens   PasswordResetToken[]
+  adminLoginChallenges  AdminLoginChallenge[]
   assets                MediaAsset[]
   reviewedAssets        MediaAsset[]            @relation("AssetReviewedBy")
   subscriptions         Subscription[]
@@ -85,6 +86,8 @@ model User {
   listeningProgress     ListeningProgress[]
   favorites             Favorite[]
   readingHistory        ReadingHistory[]
+  freeReadingHistory    FreeReadingHistory[]
+  savedWords            SavedWord[]
   reviews               Review[]
   readingGoals          ReadingGoal[]
   studySessions         StudySession[]
@@ -130,6 +133,21 @@ model PasswordResetToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+}
+
+// Second login step for administrators: a 6-digit code emailed to the admin's own address.
+// Only an HMAC of the code is stored; it is single-use, short-lived and attempt-limited.
+model AdminLoginChallenge {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @db.VarChar(64)
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 model Author {
@@ -602,4 +620,38 @@ model Subscription {
 
   @@index([userId, status, expiresAt])
   @@index([planId, status])
+}
+
+// Project Gutenberg books are not in our catalogue, so their history is kept by their Gutenberg number.
+model FreeReadingHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  gutenbergId Int
+  title       String   @db.VarChar(300)
+  author      String   @db.VarChar(200)
+  page        Int      @default(1)
+  totalPages  Int      @default(1)
+  firstReadAt DateTime @default(now())
+  lastReadAt  DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, gutenbergId])
+  @@index([userId, lastReadAt])
+}
+
+// Words a member picked while reading, with their own translation.
+model SavedWord {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  word        String   @db.VarChar(60)
+  language    String   @db.VarChar(8)
+  context     String?  @db.VarChar(500)
+  translation String?  @db.VarChar(200)
+  gutenbergId Int?
+  bookTitle   String?  @db.VarChar(300)
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, language, word])
+  @@index([userId, createdAt])
 }

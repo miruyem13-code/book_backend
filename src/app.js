@@ -33,6 +33,7 @@ const reviewsRoutes = require('./routes/reviews')
 const usersRoutes = require('./routes/users')
 const plansRoutes = require('./routes/plans')
 const adminRoutes = require('./routes/admin')
+const gutenbergRoutes = require('./routes/gutenberg')
 const swaggerUi = require('swagger-ui-express')
 const openapi = require('../docs/openapi.json')
 
@@ -100,6 +101,8 @@ function createApp() {
   app.use('/api/v1/reviews', reviewsRoutes)
   app.use('/api/v1/plans', plansRoutes)
   app.use('/api/v1/admin', adminRoutes)
+  app.use('/api/v1/gutenberg', gutenbergRoutes)
+  if (config.isLocalStorage) app.use('/api/v1/storage', require('./routes/storage-local'))
 
   app.use((req, res, next) => next(new AppError(404, 'ROUTE_NOT_FOUND', 'API route not found')))
   app.use(handleError)
